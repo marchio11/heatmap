@@ -10,11 +10,14 @@ const CONFIG = {
   scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata',
   defaultFolder: 'GPSLogger',
   fallbackFolders: ['GPSLogger for Android'],
+  // Dal giorno 'newFrom' i punti vengono da Heatlogger; i giorni precedenti restano quelli di GPSLogger
+  newFolder: 'Heatlogger',
+  newFrom: '20261207',
 };
 
 // Versione della lettura dei GPX: se cambia, i file vengono riletti da Drive
 const PARSE_VERSION = 7;
-const APP_VERSION = '57';
+const APP_VERSION = '58';
 // Heatlogger scrive nel GPX precisione, modo (act) e tipo di punto (kind)
 const HL_NS = 'https://github.com/marchio11/heatlogger/gpx/1';
 const MAX_ACC_M = 60;         // punti meno precisi di così non vengono disegnati
@@ -2314,11 +2317,21 @@ async function syncDrive() {
     if (!folders.length) throw new Error(`Cartella "${names[0]}" non trovata su Drive.`);
 
     setStatus('Cerco i file GPX…');
+    const dayOf = (n) => (n.match(/^(\d{8})\.gpx$/i) || [])[1] || '';
     let files = [];
     for (const f of folders) {
       files.push(...await listAll(`'${f.id}' in parents and trashed = false and name contains '.gpx'`, 'id,name,modifiedTime,md5Checksum'));
     }
-    files = files.filter((f) => /\.gpx$/i.test(f.name));
+    // cartella vecchia (GPSLogger): solo i giorni prima del passaggio a Heatlogger
+    files = files.filter((f) => /\.gpx$/i.test(f.name) && !(dayOf(f.name) >= CONFIG.newFrom));
+    // cartella nuova (Heatlogger): dal giorno del passaggio in poi; se manca si va avanti senza
+    try {
+      const nf = await listAll(`name = '${CONFIG.newFolder}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`, 'id,name');
+      for (const f of nf) {
+        const list = await listAll(`'${f.id}' in parents and trashed = false and name contains '.gpx'`, 'id,name,modifiedTime,md5Checksum');
+        files.push(...list.filter((x) => dayOf(x.name) >= CONFIG.newFrom));
+      }
+    } catch (e) { if (/Sessione Google scaduta/.test(e.message)) throw e; }
 
     const known = new Map((await DB.all()).map((r) => [r.name, r]));
     const todo = files.filter((f) => {
