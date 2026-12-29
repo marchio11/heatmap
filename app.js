@@ -17,7 +17,7 @@ const CONFIG = {
 
 // Versione della lettura dei GPX: se cambia, i file vengono riletti da Drive
 const PARSE_VERSION = 7;
-const APP_VERSION = '59';
+const APP_VERSION = '60';
 // Heatlogger scrive nel GPX precisione, modo (act) e tipo di punto (kind)
 const HL_NS = 'https://github.com/marchio11/heatlogger/gpx/1';
 const MAX_ACC_M = 60;         // punti meno precisi di così non vengono disegnati
@@ -70,6 +70,9 @@ const store = {
 
 /* ---------------- Archivio locale (IndexedDB) ---------------- */
 
+// lavoro già fatto da buildIndex, per file (si butta quando il file cambia)
+const indexCache = new Map();
+
 const DB = {
   _db: null,
   _mem: new Map(), // ripiego se IndexedDB non è disponibile
@@ -95,9 +98,20 @@ const DB = {
       tx.onerror = () => reject(tx.error);
     });
   },
+  // l'archivio si legge dal disco una volta sola (sono centinaia di migliaia di punti): poi resta
+  // in memoria, aggiornato da put/del/clear, che sono l'unico modo di scriverci
+  _cache: null,
+  _reading: null,
   async all() {
-    const r = await this._tx('readonly', (s) => s ? s.getAll() : null);
-    return r || [...this._mem.values()];
+    if (!this._cache) {
+      this._reading ||= (async () => {
+        const r = await this._tx('readonly', (s) => s ? s.getAll() : null);
+        this._cache = new Map((r || [...this._mem.values()]).map((x) => [x.name, x]));
+        this._reading = null;
+      })();
+      await this._reading;
+    }
+    return [...this._cache.values()];
   },
   async get(name) {
     const r = await this._tx('readonly', (s) => s ? s.get(name) : null);
@@ -106,14 +120,22 @@ const DB = {
   async put(rec) {
     this._mem.set(rec.name, rec);
     await this._tx('readwrite', (s) => s && s.put(rec));
+    if (this._reading) await this._reading;
+    this._cache?.set(rec.name, rec);
+    indexCache.delete(rec.name);
   },
   async del(name) {
     this._mem.delete(name);
     await this._tx('readwrite', (s) => s && s.delete(name));
+    if (this._reading) await this._reading;
+    this._cache?.delete(name);
+    indexCache.delete(name);
   },
   async clear() {
     this._mem.clear();
     await this._tx('readwrite', (s) => s && s.clear());
+    this._cache = null;
+    indexCache.clear();
   },
 };
 
@@ -575,7 +597,7 @@ async function matchPending() {
           if (fresh.source === 'drive') store.set('cacheDirty', '1');
           if (fresh.source === 'timeline') markTimelineDirty();
         }
-        buildIndex(await DB.all());
+        await buildIndex(await DB.all());
         render(false);
         fillElevations();
       }
@@ -890,7 +912,17 @@ function hiddenTimeline(records) {
   return (rec) => rec.source === 'timeline' && gpxDays.has(rec.name.slice(TL_PREFIX.length));
 }
 
-function buildIndex(records) {
+// ogni tanto si lascia respirare la pagina (tocchi, mappa) prima di continuare
+const breathe = () => new Promise((resolve) => setTimeout(resolve));
+let indexRun = 0, indexJob = null;
+// se intanto parte una ricostruzione più recente, chi aspettava quella vecchia aspetta la nuova
+async function buildIndex(records) {
+  let job = indexJob = indexRecords(records, ++indexRun);
+  await job;
+  while (job !== indexJob) { job = indexJob; await job; }
+}
+async function indexRecords(records, run) {
+  let since = performance.now();
   const segs = [];
   const covered = hiddenTimeline(records);
   // Viaggi "in auto" della Cronologia che coincidono con un'attività Garmin: erano uscite in bici
@@ -910,7 +942,21 @@ function buildIndex(records) {
     const timeline = rec.source === 'timeline';
     if (covered(rec)) continue;
     const fromName = /(\d{4})(\d{2})(\d{2})/.exec(rec.name);
-    const matched = snapEnabled() && matchValid(rec) ? rec.match.segs : null;
+    const snap = snapEnabled();
+    let done = indexCache.get(rec.name);
+    // il lavoro per file si riusa; resta fuori solo il confronto con Garmin, che dipende dagli altri file
+    if (!done || done.rec !== rec || done.snap !== snap) done = null;
+    if (done) {
+      for (const d of done.list) if (!(timeline && garminSpans.length && duringGarmin(d.pts))) segs.push(d.seg);
+      continue;
+    }
+    if (performance.now() - since > 40) {
+      await breathe();
+      if (run !== indexRun) return; // nel frattempo è partita una ricostruzione più recente
+      since = performance.now();
+    }
+    const list = [];
+    const matched = snap && matchValid(rec) ? rec.match.segs : null;
     rec.segments.forEach((pts, k) => {
       let day;
       if (pts[0][2] !== null) {
@@ -921,7 +967,6 @@ function buildIndex(records) {
       } else {
         day = 'senza data';
       }
-      if (timeline && garminSpans.length && duringGarmin(pts)) return;
       // raccordo della Cronologia non ricostruibile sulle strade: meglio niente che una linea dritta
       if (timeline && pts.length === 2 && !(matched && matched[k] && matched[k][0] && matched[k][0].coords)) return;
       const { km, modes } = classify(pts);
@@ -945,7 +990,7 @@ function buildIndex(records) {
         }
         while (i < pts.length) path.push(pts[i++]);
       }
-      segs.push({
+      const seg = {
         path,
         timeline,
         garmin: rec.source === 'garmin',
@@ -957,8 +1002,11 @@ function buildIndex(records) {
         year: day.slice(0, 4),
         bbox: bboxOf(path),
         km,
-      });
+      };
+      list.push({ pts, seg });
+      if (!(timeline && garminSpans.length && duringGarmin(pts))) segs.push(seg);
     });
+    indexCache.set(rec.name, { rec, snap, list });
   }
   allSegments = segs;
 }
@@ -993,94 +1041,171 @@ const LUT = (() => {
   return lut;
 })();
 
+// Mercatore con il mondo largo 1: la stessa proiezione della mappa, calcolata una volta sola per traccia
+const projected = new WeakMap(); // path → { xy, box }
+function project(path) {
+  let r = projected.get(path);
+  if (r) return r;
+  const xy = new Float64Array(path.length * 2);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < path.length; i++) {
+    const sin = Math.sin(Math.max(-85.0511287798, Math.min(85.0511287798, path[i][0])) * Math.PI / 180);
+    const x = (path[i][1] + 180) / 360;
+    const y = 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI);
+    xy[2 * i] = x; xy[2 * i + 1] = y;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  r = { xy, box: [minX, minY, maxX, maxY] };
+  projected.set(path, r);
+  return r;
+}
+
+// tutte le tracce in pochi blocchi di numeri, da passare al Web Worker
+function packSegments(segs) {
+  const parts = segs.map((seg) => project(seg.path));
+  const xy = new Float64Array(parts.reduce((n, p) => n + p.xy.length, 0));
+  const start = new Int32Array(parts.length + 1);
+  const box = new Float64Array(parts.length * 4);
+  let at = 0;
+  parts.forEach((p, i) => {
+    xy.set(p.xy, at);
+    box.set(p.box, i * 4);
+    at += p.xy.length;
+    start[i + 1] = at / 2;
+  });
+  return { xy, start, box };
+}
+
+const LUT32 = new Uint32Array(LUT.buffer);
+
+/*
+ * Il calore si disegna in un Web Worker: intanto la mappa resta libera di muoversi, e l'immagine
+ * precedente segue spostamenti e zoom finché non arriva quella nuova.
+ */
 const HeatLayer = L.Layer.extend({
-  initialize() { this._segs = []; },
+  initialize() {
+    this._segs = [];
+    this._data = null;
+    this._worker = null;
+    this._busy = false;
+    this._again = false;
+    this._job = null;    // disegno richiesto al worker
+    this._shown = null;  // angolo e zoom dell'immagine visibile
+    if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+      try {
+        this._worker = new Worker('heat-worker.js?v=' + APP_VERSION);
+        this._worker.postMessage({ type: 'lut', lut: LUT32 });
+        this._worker.onmessage = (e) => this._done(e.data);
+        this._worker.onerror = () => this._noWorker();
+      } catch { this._worker = null; }
+    }
+  },
 
   onAdd(map) {
     this._map = map;
-    this._canvas = L.DomUtil.create('canvas', 'heat-canvas leaflet-zoom-hide');
-    this._acc = document.createElement('canvas');
+    this._canvas = L.DomUtil.create('canvas', 'heat-canvas leaflet-zoom-animated');
+    this._shown = null;
     map.getPanes().overlayPane.appendChild(this._canvas);
     map.on('moveend resize', this._reset, this);
+    map.on('zoom', this._follow, this);
+    map.on('zoomanim', this._anim, this);
     this._reset();
   },
 
   onRemove(map) {
     map.off('moveend resize', this._reset, this);
+    map.off('zoom', this._follow, this);
+    map.off('zoomanim', this._anim, this);
     L.DomUtil.remove(this._canvas);
+    this._map = null;
   },
 
   setSegments(segs) {
     this._segs = segs;
+    this._data = packSegments(segs);
+    if (this._worker) this._worker.postMessage({ type: 'data', data: this._data }, [this._data.xy.buffer, this._data.start.buffer, this._data.box.buffer]);
     if (this._map) this._reset();
   },
 
-  _reset() {
+  // sposta e ingrandisce l'immagine già disegnata insieme alla mappa
+  _follow() {
+    if (!this._shown) return;
+    const { at, zoom } = this._shown;
+    L.DomUtil.setTransform(this._canvas, this._map.latLngToLayerPoint(at), this._map.getZoomScale(this._map.getZoom(), zoom));
+  },
+
+  _anim(e) {
+    if (!this._shown) return;
+    const { at, zoom } = this._shown;
+    L.DomUtil.setTransform(this._canvas, this._map._latLngToNewLayerPoint(at, e.zoom, e.center), this._map.getZoomScale(e.zoom, zoom));
+  },
+
+  _view() {
     const map = this._map;
     const size = map.getSize();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    L.DomUtil.setPosition(this._canvas, map.containerPointToLayerPoint([0, 0]));
-    for (const c of [this._canvas, this._acc]) {
-      c.width = Math.round(size.x * dpr);
-      c.height = Math.round(size.y * dpr);
-    }
-    this._canvas.style.width = size.x + 'px';
-    this._canvas.style.height = size.y + 'px';
-    this._draw(dpr);
+    const z = map.getZoom();
+    const at = map.containerPointToLatLng([0, 0]);
+    const origin = map.project(at, z);
+    return {
+      at, zoom: z, cssW: size.x, cssH: size.y,
+      draw: {
+        w: Math.round(size.x * dpr), h: Math.round(size.y * dpr),
+        world: 256 * 2 ** z * dpr, ox: origin.x * dpr, oy: origin.y * dpr,
+        lineWidth: (z >= 16 ? 3 : z >= 13 ? 2.2 : 1.6) * dpr, step: STEP,
+      },
+    };
   },
 
-  _draw(dpr) {
-    const map = this._map;
-    const W = this._acc.width, H = this._acc.height;
-    const out = this._canvas.getContext('2d');
-    out.clearRect(0, 0, W, H);
-    if (!this._segs.length || !W || !H) return;
-
-    // 1) ogni traccia aggiunge "luce" in modo additivo
-    const acc = this._acc.getContext('2d', { willReadFrequently: true });
-    acc.globalCompositeOperation = 'source-over';
-    acc.fillStyle = '#000';
-    acc.fillRect(0, 0, W, H);
-    acc.globalCompositeOperation = 'lighter';
-    acc.strokeStyle = `rgb(${STEP},${STEP},${STEP})`;
-    const z = map.getZoom();
-    acc.lineWidth = (z >= 16 ? 3 : z >= 13 ? 2.2 : 1.6) * dpr;
-    acc.lineJoin = 'round';
-    acc.lineCap = 'round';
-
-    const b = map.getBounds().pad(0.05);
-    const s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
-
-    for (const seg of this._segs) {
-      const [minLat, minLon, maxLat, maxLon] = seg.bbox;
-      if (maxLat < s || minLat > n || maxLon < w || minLon > e) continue;
-      acc.beginPath();
-      let lx = null, ly = null;
-      for (const p of seg.path) {
-        const pt = map.latLngToContainerPoint([p[0], p[1]]);
-        const x = pt.x * dpr, y = pt.y * dpr;
-        if (lx === null) acc.moveTo(x, y);
-        else if (Math.abs(x - lx) + Math.abs(y - ly) >= 1) acc.lineTo(x, y);
-        else continue;
-        lx = x; ly = y;
-      }
-      acc.stroke();
+  _reset() {
+    if (!this._map) return;
+    this._follow();
+    // un disegno alla volta: se la vista cambia intanto, si rifà appena finito
+    if (this._busy) { this._again = true; return; }
+    const view = this._view();
+    if (!view.draw.w || !view.draw.h) return;
+    if (this._worker) {
+      this._busy = true;
+      this._job = view;
+      this._worker.postMessage({ type: 'draw', id: 1, view: view.draw });
+      return;
     }
+    const ctx = this._prepare(view);
+    this._acc ||= document.createElement('canvas');
+    this._acc.width = view.draw.w;
+    this._acc.height = view.draw.h;
+    heatDraw(this._acc.getContext('2d', { willReadFrequently: true }), ctx, this._data, view.draw, LUT32);
+  },
 
-    // 2) l'intensità accumulata diventa colore
-    const src = acc.getImageData(0, 0, W, H).data;
-    const img = out.createImageData(W, H);
-    const dst = img.data;
-    for (let i = 0; i < src.length; i += 4) {
-      const v = src[i];
-      if (!v) continue;
-      const o = v * 4;
-      dst[i] = LUT[o];
-      dst[i + 1] = LUT[o + 1];
-      dst[i + 2] = LUT[o + 2];
-      dst[i + 3] = LUT[o + 3];
-    }
-    out.putImageData(img, 0, 0);
+  _prepare(view) {
+    const c = this._canvas;
+    c.width = view.draw.w;
+    c.height = view.draw.h;
+    c.style.width = view.cssW + 'px';
+    c.style.height = view.cssH + 'px';
+    this._shown = { at: view.at, zoom: view.zoom };
+    this._follow();
+    return c.getContext('2d');
+  },
+
+  _done(msg) {
+    if (msg.error) return this._noWorker();
+    this._busy = false;
+    if (this._map) this._prepare(this._job).drawImage(msg.bitmap, 0, 0);
+    msg.bitmap.close();
+    if (this._again) { this._again = false; this._reset(); }
+  },
+
+  // il worker non funziona su questo browser: si disegna nella pagina, come prima
+  _noWorker() {
+    this._worker?.terminate();
+    this._worker = null;
+    this._busy = false;
+    this._data = packSegments(this._segs);
+    this._reset();
   },
 });
 
@@ -1128,6 +1253,7 @@ const ElevDB = {
       req.onsuccess = () => { const c = req.result; if (c) { elevCache[c.key] = c.value; c.continue(); } else resolve(); };
       req.onerror = () => resolve();
     });
+    elevVersion++;
   },
   async putMany(entries) {
     const db = await this.open();
@@ -1303,6 +1429,7 @@ async function fillElevations() {
               elevCache[k] = Math.round(e);
               return [k, elevCache[k]];
             });
+            elevVersion++;
             await ElevDB.putMany(got);
           } catch { failed++; }
           n++;
@@ -1325,6 +1452,7 @@ async function fillElevations() {
         elevCache[k] = typeof e === 'number' && isFinite(e) ? Math.round(e) : -9999; // -9999: mare/sconosciuto
         got.push([k, elevCache[k]]);
       });
+      elevVersion++;
       await ElevDB.putMany(got);
       doneLocs += batch.length;
       if (list.length > 300) setStatus(`Calcolo le quote… ${doneLocs} fatte, ${list.length - i - batch.length} ancora in questo giro`);
@@ -1377,20 +1505,44 @@ function elevAt(p) {
   return coarse !== undefined && coarse < ELEV_HIGH ? coarse : undefined;
 }
 
+// punto più alto e più lontano di ogni tratto, ricordati: si ricalcolano solo se cambiano casa o quote
+const highMemo = new WeakMap(), farMemo = new WeakMap();
+let elevVersion = 0;
+function highOf(seg) {
+  const version = seg.garmin ? 0 : elevVersion;
+  let m = highMemo.get(seg);
+  if (m && m.version === version) return m;
+  m = { version, e: undefined, p: null };
+  for (const p of seg.path) {
+    const e = seg.garmin ? p[3] ?? undefined : elevAt(p);
+    if (e !== undefined && e > -9000 && (m.p === null || e > m.e)) { m.e = e; m.p = p; }
+  }
+  highMemo.set(seg, m);
+  return m;
+}
+function farOf(seg, home) {
+  const key = home[0] + ',' + home[1];
+  let m = farMemo.get(seg);
+  if (m && m.key === key) return m;
+  m = { key, d: -1, p: null };
+  for (const p of seg.path) {
+    const d = haversine(home, p);
+    if (d > m.d) { m.d = d; m.p = p; }
+  }
+  farMemo.set(seg, m);
+  return m;
+}
+
 function renderRecords() {
   recLayer.clearLayers();
   const home = getHome();
   let high = null, far = null;
   for (const seg of visiblePieces(currentSegments())) {
-    for (const p of seg.path) {
-      const e = seg.garmin ? p[3] ?? undefined : elevAt(p);
-      if (e !== undefined && e > -9000 && (!high || e > high.e)) high = { e, p, day: seg.day };
-    }
-    for (const p of seg.path) {
-      if (home) {
-        const d = haversine(home, p);
-        if (!far || d > far.d) far = { d, p, day: seg.day };
-      }
+    const h = highOf(seg);
+    if (h.p && (!high || h.e > high.e)) high = { e: h.e, p: h.p, day: seg.day };
+    if (home) {
+      const f = farOf(seg, home);
+      if (f.p && (!far || f.d > far.d)) far = { d: f.d, p: f.p, day: seg.day };
     }
   }
   recPoints.high = high;
@@ -1554,7 +1706,7 @@ async function reloadFromDb(fit) {
   await loadElevations();
   await upgradeTimeline();
   await upgradeGarmin();
-  buildIndex(await DB.all());
+  await buildIndex(await DB.all());
   refreshYears();
   render(fit);
   matchPending();
