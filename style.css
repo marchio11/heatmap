@@ -157,3 +157,31 @@ body.dragging #drop { display: flex; }
 }
 
 [hidden] { display: none !important; }
+
+/* Vista Comuni */
+.views { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.views button.on { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+#townView, #townContent { display: grid; gap: 8px; min-width: 0; }
+#townView .stats strong { font-size: 18px; }
+#townView .legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; font-size: 12px; color: var(--muted); }
+#townView .legend b { color: var(--text); }
+.dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+#townSearch { width: 100%; min-width: 0; }
+#townList { max-height: 36vh; overflow-y: auto; }
+.tgroup summary { display: flex; justify-content: space-between; list-style: none; padding: 4px 0; color: var(--text); }
+.tgroup summary::-webkit-details-marker { display: none; }
+.tgroup summary span:first-child::before { content: '▸ '; color: var(--muted); }
+.tgroup[open] > summary { margin-bottom: 0; }
+.tgroup[open] > summary span:first-child::before { content: '▾ '; }
+.tgroup .tgroup { padding-left: 10px; }
+.tgroup > .town { padding-left: 14px; }
+.val { font-variant-numeric: tabular-nums; font-weight: 600; padding-right: 4px; }
+button.town { width: 100%; justify-content: flex-start; background: none; border: none; border-radius: 6px; padding: 3px 0; text-align: left; }
+button.town .name { flex: 1; }
+button.town.noborder .dot { opacity: 0.45; }
+button.link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; }
+#qsSave { width: 100%; margin-top: 6px; }
+.hint button.link { font-size: 12px; }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #1b1d24; color: var(--text); }
+@media (max-height: 700px) { #panel .body { max-height: calc(100dvh - 90px); overflow-y: auto; } #townList { max-height: none; overflow: visible; } }
+#panel .body { max-height: calc(100dvh - 80px); overflow-y: auto; grid-auto-rows: max-content; }

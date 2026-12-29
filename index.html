@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-  <link rel="stylesheet" href="style.css?v=58">
+  <link rel="stylesheet" href="style.css?v=59">
 </head>
 <body>
   <div id="map"></div>
@@ -27,12 +27,17 @@
     </header>
 
     <div class="body">
+      <div class="views">
+        <button id="viewHeat" class="on">🔥 Tracce</button>
+        <button id="viewTowns">🏙️ Comuni</button>
+      </div>
+
       <label class="row">
         <span>Anno</span>
         <select id="year"></select>
       </label>
 
-      <div class="stats">
+      <div id="heatView" class="stats">
         <label class="toggle" title="Mostra o nascondi sulla mappa"><span class="lbl"><input id="showWalk" type="checkbox"> 🚶 A piedi</span><span id="kmWalk" class="val">–</span></label>
         <label class="toggle" title="Mostra o nascondi sulla mappa"><span class="lbl"><input id="showVehicle" type="checkbox" checked> 🚗 Veicoli</span><span id="kmVehicle" class="val">–</span></label>
         <label id="rowBike" class="toggle" title="Uscite in bici registrate con Garmin" hidden><span class="lbl"><input id="showBike" type="checkbox"> 🚴 Bici</span><span id="kmBike" class="val">–</span></label>
@@ -40,6 +45,27 @@
         <div><span class="lbl">📅 Giorni registrati</span><span id="days" class="val">–</span></div>
         <div id="recHigh" class="rec" title="Mostra sulla mappa"><span class="lbl">⛰️ Punto più alto</span><span id="high" class="val">–</span></div>
         <div id="recFar" class="rec" title="Mostra sulla mappa"><span class="lbl">📍 Più lontano da casa</span><span id="far" class="val">–</span></div>
+      </div>
+
+      <div id="townView" hidden>
+        <div id="townNoToken" class="stats">
+          <span>Per vedere i comuni serve il token di lettura di Quantified Self.</span>
+          <button id="townOpenToken">Inserisci il token</button>
+        </div>
+        <div id="townContent" hidden>
+          <div class="stats">
+            <strong id="townTotal">–</strong>
+            <span id="townSub" class="lbl"></span>
+            <div class="legend">
+              <span><i class="dot" style="background:#8a5cf0"></i>1 giorno: <b id="townC1">0</b></span>
+              <span><i class="dot" style="background:#ff5a3c"></i>2–9: <b id="townC2">0</b></span>
+              <span><i class="dot" style="background:#ffd84d"></i>10+: <b id="townC10">0</b></span>
+            </div>
+          </div>
+          <input id="townSearch" type="text" placeholder="Cerca un comune, una regione, uno stato" aria-label="Cerca">
+          <div id="townList"></div>
+          <p class="hint"><span id="townUpdated"></span> · <button id="townRefresh" class="link">Aggiorna</button></p>
+        </div>
       </div>
 
       <p id="status" role="status"></p>
@@ -77,11 +103,22 @@
           </label>
         </details>
 
+        <details id="townSettings" class="group">
+          <summary>🏙️ Comuni (Quantified Self)</summary>
+          <label class="row col">
+            <span>Token di lettura</span>
+            <input id="qsToken" type="password" placeholder="incolla qui il token" autocomplete="off">
+          </label>
+          <button id="qsSave">Salva il token</button>
+          <p id="qsTokenHint" class="hint"></p>
+        </details>
+
         <details class="group">
           <summary>🗑️ Rimuovi dati</summary>
           <div class="actions">
             <button id="clearTimeline" class="danger" hidden>Rimuovi Cronologia Google</button>
             <button id="clearGarmin" class="danger" hidden>Rimuovi attività Garmin e Strava</button>
+            <button id="clearTowns" class="danger" hidden>Rimuovi token e comuni</button>
             <button id="clear" class="danger">Cancella i dati salvati nel browser</button>
           </div>
         </details>
@@ -89,7 +126,7 @@
         <details class="group">
           <summary>ℹ️ Informazioni</summary>
           <p class="hint">Versione app: <span id="ver"></span></p>
-          <p class="hint">I file GPX restano su Drive e nel tuo browser; Cronologia Google e attività Garmin/Strava vengono salvate, già elaborate, nella cartella nascosta dell'app su Drive, così le ritrovi su ogni dispositivo. Se l'aggancio alle strade è attivo, solo coordinate e orari dei tratti in auto vengono inviati al server OSRM, senza nessun dato personale. Per il punto più alto le quote vengono lette dalle "tessere del terreno" pubbliche di AWS (o chieste a Open-Meteo), sempre in forma anonima.</p>
+          <p class="hint">I file GPX restano su Drive e nel tuo browser; Cronologia Google e attività Garmin/Strava vengono salvate, già elaborate, nella cartella nascosta dell'app su Drive, così le ritrovi su ogni dispositivo. Se l'aggancio alle strade è attivo, solo coordinate e orari dei tratti in auto vengono inviati al server OSRM, senza nessun dato personale. Per il punto più alto le quote vengono lette dalle "tessere del terreno" pubbliche di AWS (o chieste a Open-Meteo), sempre in forma anonima. I comuni visitati vengono letti da Quantified Self con il tuo token di lettura e restano, con il token, solo in questo browser.</p>
         </details>
       </details>
     </div>
@@ -99,6 +136,7 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="app.js?v=58"></script>
+  <script src="app.js?v=59"></script>
+  <script src="comuni.js?v=59"></script>
 </body>
 </html>

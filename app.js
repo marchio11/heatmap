@@ -17,7 +17,7 @@ const CONFIG = {
 
 // Versione della lettura dei GPX: se cambia, i file vengono riletti da Drive
 const PARSE_VERSION = 7;
-const APP_VERSION = '58';
+const APP_VERSION = '59';
 // Heatlogger scrive nel GPX precisione, modo (act) e tipo di punto (kind)
 const HL_NS = 'https://github.com/marchio11/heatlogger/gpx/1';
 const MAX_ACC_M = 60;         // punti meno precisi di così non vengono disegnati
@@ -1435,6 +1435,8 @@ function pickHome() {
 }
 $('setHome').addEventListener('click', pickHome);
 
+let comuniView = false; // vista "Comuni" attiva (comuni.js)
+
 function currentSegments() {
   const y = $('year').value;
   return y === 'all' ? allSegments : allSegments.filter((s) => s.year === y);
@@ -1442,8 +1444,10 @@ function currentSegments() {
 
 function refreshYears() {
   const sel = $('year');
-  const prev = store.get('year', '');
-  const years = [...new Set(allSegments.map((s) => s.year))].sort().reverse();
+  // le due viste ricordano ciascuna il suo anno; i comuni partono da "Sempre"
+  const prev = comuniView ? store.get('townYear', 'all') : store.get('year', '');
+  // nella vista Comuni gli anni sono quelli dei comuni (dal 2011), altrimenti quelli delle tracce
+  const years = comuniView ? window.Comuni.years() : [...new Set(allSegments.map((s) => s.year))].sort().reverse();
   sel.innerHTML = '';
   sel.add(new Option('Sempre (tutti gli anni)', 'all'));
   for (const y of years) sel.add(new Option(y === 'senz' ? 'Senza data' : y, y));
@@ -1476,7 +1480,7 @@ function render(fit) {
   renderRecords();
   renderDiag(segs);
 
-  if (fit && segs.length) {
+  if (fit && segs.length && !comuniView) {
     let b = null;
     for (const s of segs) {
       const sb = L.latLngBounds([s.bbox[0], s.bbox[1]], [s.bbox[2], s.bbox[3]]);
@@ -1563,7 +1567,7 @@ for (const [id, m] of [['showWalk', 'w'], ['showVehicle', 'v'], ['showTimeline',
   $(id).addEventListener('change', (e) => { show[m] = e.target.checked; render(false); });
 }
 
-$('year').addEventListener('change', () => { store.set('year', $('year').value); render(true); });
+$('year').addEventListener('change', () => { store.set(comuniView ? 'townYear' : 'year', $('year').value); render(true); });
 $('toggle').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
 
 const folderInput = $('folder');
