@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-  <link rel="stylesheet" href="style.css?v=60">
+  <link rel="stylesheet" href="style.css?v=61">
 </head>
 <body>
   <div id="map"></div>
@@ -46,6 +46,8 @@
         <div id="recHigh" class="rec" title="Mostra sulla mappa"><span class="lbl">⛰️ Punto più alto</span><span id="high" class="val">–</span></div>
         <div id="recFar" class="rec" title="Mostra sulla mappa"><span class="lbl">📍 Più lontano da casa</span><span id="far" class="val">–</span></div>
       </div>
+
+      <button id="shareMake">📸 Crea immagine da condividere</button>
 
       <div id="townView" hidden>
         <div id="townNoToken" class="stats">
@@ -93,6 +95,10 @@
           <summary>🗺️ Mappa</summary>
           <button id="setHome">🏠 Imposta casa sulla mappa</button>
           <label class="check">
+            <input id="homeIcon" type="checkbox">
+            <span>Mostra l'icona di casa sulla mappa</span>
+          </label>
+          <label class="check">
             <input id="snap" type="checkbox">
             <span>Aggancia alle strade i percorsi in auto <small>(usa il server pubblico gratuito di OSRM)</small></span>
           </label>
@@ -132,12 +138,22 @@
     </div>
   </aside>
 
+  <div id="shareBox" hidden>
+    <img id="shareImg" alt="Anteprima dell'immagine">
+    <div class="share-actions">
+      <button id="shareSend" class="primary">Condividi</button>
+      <a id="shareSave" class="btn">Scarica</a>
+      <button id="shareClose">Chiudi</button>
+    </div>
+  </div>
+
   <div id="drop"><div>Rilascia qui i file GPX</div></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="heat-draw.js?v=60"></script>
-  <script src="app.js?v=60"></script>
-  <script src="comuni.js?v=60"></script>
+  <script src="heat-draw.js?v=61"></script>
+  <script src="app.js?v=61"></script>
+  <script src="comuni.js?v=61"></script>
+  <script src="share.js?v=61"></script>
 </body>
 </html>

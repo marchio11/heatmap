@@ -226,6 +226,7 @@
     $('viewTowns').classList.toggle('on', on);
     $('heatView').hidden = on;
     $('townView').hidden = !on;
+    $('shareMake').hidden = on;
     if (on) {
       // all'apertura le tracce non sono ancora inquadrate: si farà al ritorno
       back = atStart ? null : { center: map.getCenter(), zoom: map.getZoom() };
@@ -294,7 +295,10 @@
     renderTowns();
   }));
 
-  window.Comuni = { years };
+  // quanti comuni nel periodo scelto (per l'immagine da condividere)
+  const count = (y) => (data?.towns || []).filter((t) => (y === 'all' ? t.days : t.years?.[y] || 0) > 0).length;
+
+  window.Comuni = { years, count };
   tokenHint();
   if (store.get('view', 'heat') === 'towns') setView(true, true);
 })();

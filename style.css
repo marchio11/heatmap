@@ -185,3 +185,9 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #1b1d24; color: var(--text); }
 @media (max-height: 700px) { #panel .body { max-height: calc(100dvh - 90px); overflow-y: auto; } #townList { max-height: none; overflow: visible; } }
 #panel .body { max-height: calc(100dvh - 80px); overflow-y: auto; grid-auto-rows: max-content; }
+
+/* Immagine da condividere */
+#shareBox { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: rgba(8, 9, 12, 0.94); }
+#shareImg { min-height: 0; max-width: 100%; max-height: calc(100dvh - 100px); border-radius: 12px; border: 1px solid var(--border); }
+.share-actions { display: flex; gap: 8px; }
+.share-actions a.btn { text-decoration: none; }

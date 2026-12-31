@@ -17,7 +17,7 @@ const CONFIG = {
 
 // Versione della lettura dei GPX: se cambia, i file vengono riletti da Drive
 const PARSE_VERSION = 7;
-const APP_VERSION = '60';
+const APP_VERSION = '61';
 // Heatlogger scrive nel GPX precisione, modo (act) e tipo di punto (kind)
 const HL_NS = 'https://github.com/marchio11/heatlogger/gpx/1';
 const MAX_ACC_M = 60;         // punti meno precisi di così non vengono disegnati
@@ -1551,7 +1551,7 @@ function renderRecords() {
   $('high').textContent = high ? high.e.toLocaleString('it-IT') + ' m' : '–';
   $('far').textContent = !home ? 'imposta casa' : far ? fmtKm(far.d / 1000) : '–';
 
-  if (home) {
+  if (home && store.get('homeIcon', '1') === '1') {
     L.marker(home, { icon: emojiIcon('🏠'), keyboard: false }).bindTooltip('Casa').addTo(recLayer);
   }
   if (far && far.d > 200) {
@@ -1725,6 +1725,10 @@ $('toggle').addEventListener('click', () => $('panel').classList.toggle('collaps
 const folderInput = $('folder');
 folderInput.value = store.get('folder', CONFIG.defaultFolder);
 folderInput.addEventListener('change', () => store.set('folder', folderInput.value.trim() || CONFIG.defaultFolder));
+
+const homeIconInput = $('homeIcon');
+homeIconInput.checked = store.get('homeIcon', '1') === '1';
+homeIconInput.addEventListener('change', () => { store.set('homeIcon', homeIconInput.checked ? '1' : '0'); renderRecords(); });
 
 const snapInput = $('snap');
 snapInput.checked = snapEnabled();
